@@ -1,0 +1,3 @@
+# Frontend dependencies for TravelPlanner AI (member-4/frontend)
+streamlit>=1.35.0
+
