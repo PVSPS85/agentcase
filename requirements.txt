@@ -1,0 +1,2 @@
+# Phase 2 Backend Foundation uses Python standard library only (sqlite3, pathlib, unittest).
+# Project-wide dependencies (e.g., streamlit, langgraph, groq, pandas, requests) will be added in later phases.
