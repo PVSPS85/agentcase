@@ -1,1 +1,229 @@
-# agentcase
+# AI Travel Planner Agent
+
+This repository contains the Python backend for an AI-assisted travel-planning
+workflow. It uses Groq for request understanding, trip-detail extraction, and
+itinerary suggestions. LangGraph coordinates the workflow; local mock providers
+return clearly labelled simulated transport, lodging, and weather data.
+
+There is currently no Streamlit interface, web server, database integration, or
+standalone application command. The workflow is used through the Python API shown
+below.
+
+## Technology stack
+
+- Python 3.10 or later.
+- Groq's official Python SDK for language-model requests.
+- LangGraph for typed state and workflow routing.
+- `python-dotenv` for optional local `.env` configuration.
+- `pycountry` for ISO 4217 currency-code validation.
+- Python's `unittest` framework for automated tests.
+
+## Project layout
+
+```text
+ai_agent/
+    __init__.py
+    config.py
+    exceptions.py
+    groq_client.py
+    nodes.py
+    prompts.py
+    schemas.py
+    workflow.py
+    tools/
+        __init__.py
+        mock_providers.py
+tests/
+    test_groq_client.py
+    test_workflow.py
+.env.example
+.gitignore
+requirements.txt
+README.md
+test_live_workflow.py
+```
+
+`test_live_workflow.py` is a local manual-run helper in the current working tree;
+it is not tracked by Git and may not be present in a fresh clone.
+
+## Requirements and setup
+
+Python 3.10 or later is required. In Windows PowerShell, clone the repository,
+create a virtual environment, and install the dependencies:
+
+```powershell
+git clone <repository-url> agentcase
+Set-Location .\agentcase
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+Replace `<repository-url>` with the repository URL provided by your team.
+
+Create your local environment file from the placeholder template, then edit it
+locally to add your own Groq API key:
+
+```powershell
+Copy-Item .env.example .env
+notepad .env
+```
+
+Set `GROQ_API_KEY` to your own key. `GROQ_MODEL` is optional and defaults to
+`openai/gpt-oss-20b`. The configuration also accepts these values from process
+environment variables; existing process variables take precedence over `.env`.
+The `.env` file is ignored by Git; do not commit it or share its contents.
+
+Alternatively, run commands using the virtual environment's interpreter without
+activating it:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+## Running the workflow
+
+The workflow is built with `build_travel_planner_graph()` and invoked with
+`graph.invoke(...)`. For example, from PowerShell this sends a real request to
+Groq while using the local simulated travel providers:
+
+```powershell
+@'
+from ai_agent.workflow import build_travel_planner_graph
+
+graph = build_travel_planner_graph()
+result = graph.invoke({
+    "user_request": (
+        "Plan a trip from Bengaluru to Goa from 2026-12-20 to 2026-12-23 "
+        "for 2 travellers, with a budget of 20000 INR. Interests: beaches and food."
+    )
+})
+
+print(result["status"])
+print(result["message"])
+print(result.get("itinerary"))
+print(result.get("cost_estimate"))
+'@ | python -
+```
+
+This makes Groq API requests and requires a valid local key. The helper script,
+when present in the checkout, runs a similar live request:
+
+```powershell
+python .\test_live_workflow.py
+```
+
+### Input and output
+
+The graph input is a dictionary with:
+
+- `user_request` (string): the natural-language planning or replanning request.
+- `active_trip_context` (optional object): the previous trip details for a
+  replanning request. It is passed to each invocation; it is not stored by the
+  graph.
+
+The workflow extracts departure city, destination, start and end dates, traveller
+count, budget, currency, and optional interests. Required details are departure
+city, destination, both dates, traveller count, budget amount, and currency. Dates
+must be valid `YYYY-MM-DD` dates with the end date after the start date. Traveller
+count must be a positive whole number; the budget must be finite and greater than
+zero; the currency must be an active, supported spendable ISO 4217 code. Missing
+details produce a clarification result, while invalid values produce a controlled
+validation result.
+
+The result includes a workflow `status` and `message`, plus fields such as
+`updated_trip_context`, `itinerary`, `travel_data`, `cost_estimate`, `warnings`,
+and validation or error details when applicable. Statuses include `complete`,
+`partial`, `needs_clarification`, `invalid_request`, `provider_failed`, and
+`error`.
+
+### Workflow
+
+1. Groq classifies the request as trip planning, replanning, or non-travel.
+2. Groq extracts trip details and explicitly requested changes.
+3. The workflow validates required fields, dates, traveller count, budget, and
+   currency.
+4. A planning node records the planned tasks. The current mock-provider node
+   calls transport, lodging, and weather mocks in a fixed sequence; the task list
+   does not dynamically select providers.
+5. Groq generates day-wise itinerary suggestions. The workflow requires exactly
+   one non-empty day for every trip date, in chronological order; malformed
+   output, duplicate dates, missing dates, and out-of-period dates produce an
+   error result without an itinerary.
+6. The workflow calculates an estimate from available mock transport and lodging
+   values and returns a complete or partial result.
+
+Groq configuration is loaded lazily by the reusable `GroqClient`; the graph can
+be constructed without a key, but invoking a Groq-backed node requires one.
+Missing configuration, authentication, connection, request, or malformed-model
+response failures produce an error result without generating a fallback itinerary.
+Provider failures are reported. If transport and lodging are both unavailable,
+the workflow stops without generating an itinerary; otherwise it can return a
+partial result with warnings.
+
+### Active-trip context and replanning
+
+Pass the existing trip as `active_trip_context` on the invocation that requests a
+change. For example:
+
+```python
+result = graph.invoke({
+    "user_request": "Change the destination to Vancouver and keep everything else unchanged.",
+    "active_trip_context": {
+        "departure_city": "Seattle",
+        "destination": "Portland",
+        "start_date": "2027-01-02",
+        "end_date": "2027-01-04",
+        "traveller_count": 2,
+        "budget_amount": 1000,
+        "budget_currency": "USD",
+        "interests": ["museums"],
+    },
+})
+```
+
+The workflow returns `updated_trip_context`; it does not persist it. Unchanged
+fields are preserved. Ambiguous changes, such as “make it cheaper” without a
+target budget, request clarification instead of inventing a value. A context that
+cannot be JSON-serialized is rejected with a controlled validation result.
+
+## Mock data, estimates, and factual uncertainty
+
+The current providers are local deterministic mocks only:
+
+- Transport currently uses a fixed amount per traveller; lodging uses a fixed
+  amount per night and room. These formulas are illustrative only, not market
+  prices or quotes. They are labelled with the requested budget currency without
+  exchange-rate conversion.
+- Weather is a placeholder, not a forecast.
+- Provider data and cost estimates are marked simulated and are not bookable.
+
+The itinerary contains AI-generated suggestions, not reservations. Activity
+opening days, schedules, event dates, and other factual details are not
+independently verified. Weekday references are labelled as unverified, and users
+should confirm schedules and facts with reliable local sources.
+
+The workflow does not connect to real transport, hotel, or weather services. It
+does not make bookings or payments and does not provide permanent storage or a
+frontend. The planning tasks are currently static, and mock providers are invoked
+in a predetermined sequence.
+
+## Automated tests
+
+The automated tests use mocks and do not require a Groq API key:
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+The live Groq connectivity test is skipped by default. To opt in, configure your
+key locally and run:
+
+```powershell
+$env:GROQ_RUN_LIVE_TEST = "1"
+python -m unittest discover -s tests -v
+Remove-Item Env:GROQ_RUN_LIVE_TEST
+```
+
+This opt-in test sends a real request to Groq. It does not call real travel
+providers.
