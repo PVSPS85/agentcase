@@ -1,4 +1,4 @@
-# AI Travel Planner Agent
+﻿# AI Travel Planner Agent
 
 This repository contains the Python backend for an AI-assisted travel-planning
 workflow. It uses Groq for request understanding, trip-detail extraction, and
@@ -185,7 +185,7 @@ result = graph.invoke({
 ```
 
 The workflow returns `updated_trip_context`; it does not persist it. Unchanged
-fields are preserved. Ambiguous changes, such as “make it cheaper” without a
+fields are preserved. Ambiguous changes, such as ΓÇ£make it cheaperΓÇ¥ without a
 target budget, request clarification instead of inventing a value. A context that
 cannot be JSON-serialized is rejected with a controlled validation result.
 
@@ -250,3 +250,89 @@ The travel-tools provider exceptions remain compatible with
 The budget utility provides `calculate_budget()` and `to_cost_estimate()`. Food costs require a daily food estimate, so they should only be included when that input is available.
 
 All sample transport and hotel prices are illustrative estimates, not actual quotes or bookable prices. Weather data may be simulated when the API is unavailable.
+
+### `DB_PATH` & `DB_TIMEOUT` Configuration
+
+By default, the SQLite database resolves to `data/travel_planner.db` relative to the repository root (not the current terminal working directory), with a 10.0-second lock timeout.
+
+```bash
+export DB_PATH=data/custom_travel_planner.db
+export DB_TIMEOUT=15.0
+```
+
+> **Note:** `.env.example` provides placeholder environment variables. `.env` files are **not** loaded automatically by `backend/` unless your application entrypoint loads them (e.g., via `python-dotenv` or shell `export`). Never commit `.env` or real API keys.
+
+## Backend Module Responsibilities
+
+- `backend/config.py` ΓÇö Centralized `DB_PATH`/`DB_TIMEOUT` resolution, `SCHEMA_VERSION`, and standard-library logging (`get_backend_logger`).
+- `backend/exceptions.py` ΓÇö Exception hierarchy (`BackendError`, `ValidationError`, `TripNotFoundError`, `DatabaseError`, `MigrationError`).
+- `backend/database.py` ΓÇö SQLite connection management (`get_connection` with `PRAGMA foreign_keys = ON`), schema creation (`init_db`), and versioned migrations (`PRAGMA user_version`).
+- `backend/models.py` ΓÇö Input/output dataclasses (`TripRequestInput`, `TripCreateInput`, `ItineraryDayInput`, `ItineraryItemInput`, `TripSummary`, `TripDetail`, `ItineraryDayDetail`, `ItineraryItemDetail`, `TripWorkspace`) and dictionary converters (`trip_create_from_dict`, `itinerary_days_from_list`).
+- `backend/repository.py` ΓÇö Parameterized, transaction-safe CRUD for trips, itinerary days/items, and JSON-serialized agent state.
+- `backend/services.py` ΓÇö Application-facing service layer coordinating workflows, including atomic `create_saved_trip()` and `save_trip_progress()`.
+- `backend/__init__.py` ΓÇö Clean public API re-exporting all backend interfaces.
+
+## Example Backend Operations
+
+```python
+from backend import (
+    ItineraryDayInput,
+    ItineraryItemInput,
+    create_saved_trip,
+    delete_saved_trip,
+    initialize_backend,
+    list_saved_trips,
+    load_trip_progress,
+    save_trip_progress,
+    trip_create_from_dict,
+)
+
+initialize_backend()
+
+trip_input = trip_create_from_dict(
+    {
+        "title": "Spring in Kyoto",
+        "origin": "Tokyo",
+        "destination": "Kyoto",
+        "start_date": "2026-05-01",
+        "end_date": "2026-05-03",
+        "num_days": 3,
+        "num_travellers": 2,
+        "budget": "medium",
+        "interests": ["temples", "food"],
+        "preferences": {"pace": "relaxed"},
+        "summary": "3-day cultural trip to Kyoto.",
+    }
+)
+trip_id = create_saved_trip(trip_input)
+
+workspace = save_trip_progress(
+    trip_id,
+    days=[
+        ItineraryDayInput(
+            day_number=1,
+            date="2026-05-01",
+            theme="Eastern Kyoto",
+            items=[ItineraryItemInput(order_index=1, title="Kiyomizu-dera")],
+        )
+    ],
+    thread_id="thread-kyoto-1",
+    state={"messages": [{"role": "user", "content": "Focus on Kiyomizu-dera."}]},
+)
+
+summaries = list_saved_trips()
+loaded = load_trip_progress(trip_id, thread_id="thread-kyoto-1")
+deleted = delete_saved_trip(trip_id)
+```
+
+## Integration Contract
+
+See [docs/backend_integration_contract.md](docs/backend_integration_contract.md) for all public models, repository/service signatures, exceptions, migrations, and backend-to-agent / backend-to-frontend contracts.
+
+## Running Backend Tests & Demo
+
+```bash
+python3 -m unittest discover -s tests -v
+python3 -m compileall -q backend tests scripts
+python3 -m scripts.demo_backend
+```
