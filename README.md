@@ -227,3 +227,25 @@ Remove-Item Env:GROQ_RUN_LIVE_TEST
 
 This opt-in test sends a real request to Groq. It does not call real travel
 providers.
+## Member 2: Travel Tools Integration
+
+The `travel_tools/` package provides:
+
+- Transport search using clearly labelled sample route data.
+- Hotel recommendations using sample hotel data.
+- Weather lookup using OpenWeatherMap, with simulated fallback.
+- Budget calculation for transport, accommodation, and food.
+
+### Integration with the AI Agent
+
+The transport, lodging, and weather adapter functions are compatible with the existing `ProviderResult` structure.
+
+The provider functions can be injected into the LangGraph workflow using:
+
+`build_travel_planner_graph(providers=travel_tools)`
+
+The provider-specific exceptions inherit from `TravelDataProviderError` when the AI agent package is available.
+
+The budget utility provides `calculate_budget()` and `to_cost_estimate()`. Food costs require a daily food estimate, so they should only be included when that input is available.
+
+All sample transport and hotel prices are illustrative estimates, not actual quotes or bookable prices. Weather data may be simulated when the API is unavailable.
