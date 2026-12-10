@@ -2,8 +2,8 @@
 
 This repository contains the Python backend for an AI-assisted travel-planning
 workflow. It uses Groq for request understanding, trip-detail extraction, and
-itinerary suggestions. LangGraph coordinates the workflow; local mock providers
-return clearly labelled simulated transport, lodging, and weather data.
+itinerary suggestions. LangGraph coordinates the workflow; the default provider
+adapts the `travel_tools` package's clearly labelled travel estimates.
 
 There is currently no Streamlit interface, web server, database integration, or
 standalone application command. The workflow is used through the Python API shown
@@ -33,6 +33,7 @@ ai_agent/
     tools/
         __init__.py
         mock_providers.py
+        travel_tools_provider.py
 tests/
     test_groq_client.py
     test_workflow.py
@@ -143,9 +144,10 @@ and validation or error details when applicable. Statuses include `complete`,
 2. Groq extracts trip details and explicitly requested changes.
 3. The workflow validates required fields, dates, traveller count, budget, and
    currency.
-4. A planning node records the planned tasks. The current mock-provider node
-   calls transport, lodging, and weather mocks in a fixed sequence; the task list
-   does not dynamically select providers.
+4. A planning node records the planned tasks. The travel-data node calls
+   transport, lodging, and weather providers in a fixed sequence; the task list
+   does not dynamically select providers. The default provider delegates to
+   `travel_tools`, while callers can inject another compatible provider.
 5. Groq generates day-wise itinerary suggestions. The workflow requires exactly
    one non-empty day for every trip date, in chronological order; malformed
    output, duplicate dates, missing dates, and out-of-period dates produce an
@@ -189,24 +191,22 @@ cannot be JSON-serialized is rejected with a controlled validation result.
 
 ## Mock data, estimates, and factual uncertainty
 
-The current providers are local deterministic mocks only:
+The default provider delegates to the `travel_tools` package:
 
-- Transport currently uses a fixed amount per traveller; lodging uses a fixed
-  amount per night and room. These formulas are illustrative only, not market
-  prices or quotes. They are labelled with the requested budget currency without
-  exchange-rate conversion.
-- Weather is a placeholder, not a forecast.
-- Provider data and cost estimates are marked simulated and are not bookable.
+- Transport and lodging use clearly labelled sample route and hotel data.
+- Weather uses OpenWeatherMap when configured, with a simulated fallback.
+- Transport, lodging, and fallback weather data are marked simulated; estimates
+  are not bookable.
 
 The itinerary contains AI-generated suggestions, not reservations. Activity
 opening days, schedules, event dates, and other factual details are not
 independently verified. Weekday references are labelled as unverified, and users
 should confirm schedules and facts with reliable local sources.
 
-The workflow does not connect to real transport, hotel, or weather services. It
-does not make bookings or payments and does not provide permanent storage or a
-frontend. The planning tasks are currently static, and mock providers are invoked
-in a predetermined sequence.
+The workflow does not connect to live transport or hotel services. Weather may
+make a forecast request when configured. It does not make bookings or payments
+and does not provide permanent storage or a frontend. The planning tasks are
+currently static, and providers are invoked in a predetermined sequence.
 
 ## Automated tests
 
@@ -225,8 +225,9 @@ python -m unittest discover -s tests -v
 Remove-Item Env:GROQ_RUN_LIVE_TEST
 ```
 
-This opt-in test sends a real request to Groq. It does not call real travel
-providers.
+This opt-in test sends a real request to Groq. The default travel provider uses
+sample transport and hotel data; it may request a live weather forecast if
+`WEATHER_API_KEY` is configured.
 ## Member 2: Travel Tools Integration
 
 The `travel_tools/` package provides:
@@ -238,13 +239,13 @@ The `travel_tools/` package provides:
 
 ### Integration with the AI Agent
 
-The transport, lodging, and weather adapter functions are compatible with the existing `ProviderResult` structure.
+`TravelToolsProvider` adapts the package's exported transport, lodging, and
+weather functions to the workflow provider interface and is used by default.
+Callers can continue injecting `MockTravelProviders` or another compatible
+provider with `build_travel_planner_graph(providers=...)`.
 
-The provider functions can be injected into the LangGraph workflow using:
-
-`build_travel_planner_graph(providers=travel_tools)`
-
-The provider-specific exceptions inherit from `TravelDataProviderError` when the AI agent package is available.
+The travel-tools provider exceptions remain compatible with
+`TravelDataProviderError` when the AI agent package is available.
 
 The budget utility provides `calculate_budget()` and `to_cost_estimate()`. Food costs require a daily food estimate, so they should only be included when that input is available.
 

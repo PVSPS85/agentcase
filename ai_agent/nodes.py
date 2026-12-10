@@ -18,7 +18,7 @@ from .prompts import (
     understanding_prompt,
 )
 from .schemas import AgentState, ItineraryDay, ProviderResult, TripDetails
-from .tools.mock_providers import MockTravelProviders, TravelDataProviderError
+from .tools.mock_providers import TravelDataProvider, TravelDataProviderError
 
 _REQUIRED_FIELDS = (
     "departure_city",
@@ -71,7 +71,9 @@ _WEEKDAY_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _COST_ESTIMATE_DISCLAIMER = (
-    "Illustrative simulated estimate only; not an actual quote or bookable price."
+    "Includes outbound transport and accommodation when both are available. "
+    "Excludes return transport, food, and activity expenses. Uses illustrative "
+    "simulated prices; not an actual quote or bookable price."
 )
 _SCHEDULE_WARNING = (
     "Activity opening days, operating hours, and event schedules are not verified; "
@@ -378,7 +380,7 @@ def planning_node(state: AgentState) -> dict[str, Any]:
 
 
 def mock_travel_data_node(
-    state: AgentState, *, providers: MockTravelProviders
+    state: AgentState, *, providers: TravelDataProvider
 ) -> dict[str, Any]:
     trip = state["trip_details"]
     calls = (
@@ -395,7 +397,7 @@ def mock_travel_data_node(
             failures.append(f"{name}: {exc}")
 
     warnings = [
-        f"Simulated {name} data is unavailable: {message}"
+        f"{name.capitalize()} provider data is unavailable: {message}"
         for name, message in (failure.split(": ", 1) for failure in failures)
     ]
     if "transport" not in travel_data and "lodging" not in travel_data:
@@ -558,23 +560,39 @@ def final_result_node(state: AgentState) -> dict[str, Any]:
     warnings = list(state.get("warnings", []))
     missing = state.get("missing_fields", [])
     validation_errors = state.get("validation_errors", [])
+    travel_data = state.get("travel_data", {})
+    provider_statuses = []
+    for name, result in travel_data.items():
+        if result.get("simulated") is True:
+            data_status = "simulated"
+        elif result.get("simulated") is False:
+            data_status = "non-simulated"
+        else:
+            data_status = "simulation status unavailable"
+        provider_statuses.append(f"{name.capitalize()} data is {data_status}")
+    provider_status = (
+        "Provider data: " + "; ".join(provider_statuses) + "."
+        if provider_statuses
+        else "Provider data status is unavailable."
+    )
 
     if status == "complete":
         warnings.append(_SCHEDULE_WARNING)
         message = (
-            "Trip itinerary and estimated costs are ready. Travel provider data is "
-            "SIMULATED; mock costs are illustrative estimates, not actual quotes or "
-            "bookable prices. Activities are AI-generated suggestions, not verified "
-            "bookings. Opening days and schedules are unverified."
+            "Trip itinerary and estimated costs are ready. "
+            f"{provider_status} The cost estimate uses illustrative simulated prices, "
+            "not actual quotes or bookable prices. Activities are AI-generated "
+            "suggestions, not verified bookings. Opening days and schedules are "
+            "unverified."
         )
     elif status == "partial":
         warnings.append(_SCHEDULE_WARNING)
         message = (
             "A partial trip plan is ready. Some provider data or cost categories are "
-            "unavailable. Available provider data is SIMULATED; mock costs are "
-            "illustrative estimates, not actual quotes or bookable prices. Activities "
-            "are AI-generated suggestions, not verified bookings. Opening days and "
-            "schedules are unverified."
+            f"unavailable. {provider_status} The available cost estimate uses "
+            "illustrative simulated prices, not actual quotes or bookable prices. "
+            "Activities are AI-generated suggestions, not verified bookings. "
+            "Opening days and schedules are unverified."
         )
     elif status == "needs_clarification":
         message = "Please provide the missing trip details: " + ", ".join(missing) + "."
@@ -594,7 +612,7 @@ def final_result_node(state: AgentState) -> dict[str, Any]:
         "message": message,
         "updated_trip_context": state.get("updated_trip_context"),
         "itinerary": state.get("itinerary"),
-        "travel_data": state.get("travel_data", {}),
+        "travel_data": travel_data,
         "cost_estimate": state.get("cost_estimate"),
         "missing_fields": missing,
         "validation_errors": validation_errors,

@@ -14,7 +14,8 @@ from .nodes import (
     validate_trip_information_node,
 )
 from .schemas import AgentInput, AgentOutput, AgentState
-from .tools.mock_providers import MockTravelProviders
+from .tools.mock_providers import TravelDataProvider
+from .tools.travel_tools_provider import TravelToolsProvider
 
 
 def _after_understanding(state: AgentState) -> str:
@@ -49,11 +50,11 @@ def _after_itinerary(state: AgentState) -> str:
 
 def build_travel_planner_graph(
     groq_client: GroqClient | None = None,
-    providers: MockTravelProviders | None = None,
+    providers: TravelDataProvider | None = None,
 ):
     """Build a non-persistent graph; active-trip context is passed per invocation."""
     client = groq_client if groq_client is not None else GroqClient()
-    mock_providers = providers if providers is not None else MockTravelProviders()
+    travel_providers = providers if providers is not None else TravelToolsProvider()
     understand_node, extraction_node, itinerary_node = bind_groq_nodes(client)
 
     builder = StateGraph(
@@ -67,7 +68,7 @@ def build_travel_planner_graph(
     builder.add_node("planning", planning_node)
     builder.add_node(
         "mock_travel_data",
-        partial(mock_travel_data_node, providers=mock_providers),
+        partial(mock_travel_data_node, providers=travel_providers),
     )
     builder.add_node("generate_itinerary", itinerary_node)
     builder.add_node("estimate_costs", estimate_costs_node)

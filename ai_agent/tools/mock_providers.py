@@ -2,12 +2,23 @@
 
 from datetime import date
 from math import ceil
+from typing import Protocol
 
 from ..schemas import ProviderResult, TripDetails
 
 
 class TravelDataProviderError(RuntimeError):
     """Raised when a travel-data provider cannot return usable data."""
+
+
+class TravelDataProvider(Protocol):
+    """Interface implemented by workflow travel-data providers."""
+
+    def transport_estimate(self, trip: TripDetails) -> ProviderResult: ...
+
+    def lodging_estimate(self, trip: TripDetails) -> ProviderResult: ...
+
+    def weather_summary(self, trip: TripDetails) -> ProviderResult: ...
 
 
 class MockTravelProviders:

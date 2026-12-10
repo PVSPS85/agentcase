@@ -4,6 +4,7 @@ import json
 import unittest
 from datetime import date, timedelta
 from typing import Any
+from unittest.mock import patch
 
 from ai_agent.exceptions import (
     GroqConnectionError,
@@ -14,6 +15,7 @@ from ai_agent.tools.mock_providers import (
     MockTravelProviders,
     TravelDataProviderError,
 )
+from ai_agent.prompts import itinerary_prompt
 from ai_agent.workflow import build_travel_planner_graph
 
 
@@ -99,7 +101,49 @@ class MissingTransportEstimateProviders(MockTravelProviders):
         return result
 
 
+class NonSimulatedWeatherMockProviders(MockTravelProviders):
+    def weather_summary(self, trip):
+        return {
+            "provider": "weather_provider",
+            "simulated": False,
+            "summary": "Weather summary.",
+            "estimated_cost": None,
+            "currency": None,
+        }
+
+
+class MissingWeatherSimulationStatusProviders(MockTravelProviders):
+    def weather_summary(self, trip):
+        return {
+            "provider": "weather_provider",
+            "summary": "Weather summary.",
+            "estimated_cost": None,
+            "currency": None,
+        }
+
+
 class TravelPlannerWorkflowTests(unittest.TestCase):
+    def test_default_provider_is_travel_tools_provider(self) -> None:
+        with patch("ai_agent.workflow.TravelToolsProvider") as provider_factory:
+            build_travel_planner_graph(groq_client=SequenceGroqClient([]))
+
+        provider_factory.assert_called_once_with()
+
+    def test_injected_mock_provider_is_preserved(self) -> None:
+        providers = MockTravelProviders()
+        client = SequenceGroqClient(normal_results())
+        graph = build_travel_planner_graph(
+            groq_client=client,
+            providers=providers,
+        )
+
+        result = graph.invoke(
+            {"user_request": "Plan a trip to Portland from Seattle."}
+        )
+
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(result["travel_data"]["transport"]["provider"], "mock_transport")
+
     def invoke(self, results: list[str | Exception], **kwargs):
         client = SequenceGroqClient(results)
         graph = build_travel_planner_graph(
@@ -132,11 +176,57 @@ class TravelPlannerWorkflowTests(unittest.TestCase):
             "not an actual quote or bookable price",
             result["cost_estimate"]["disclaimer"],
         )
+        self.assertIn("outbound transport", result["cost_estimate"]["disclaimer"])
+        self.assertIn("accommodation", result["cost_estimate"]["disclaimer"])
+        for excluded_expense in ("return transport", "food", "activity expenses"):
+            self.assertIn(excluded_expense, result["cost_estimate"]["disclaimer"])
         self.assertIn("not actual quotes or bookable prices", result["message"])
+        self.assertIn("Weather data is simulated", result["message"])
+        self.assertIn("cost estimate uses illustrative simulated prices", result["message"])
         self.assertTrue(all(day["activities"] for day in result["itinerary"]))
         self.assertTrue(all(item["simulated"] for item in result["travel_data"].values()))
-        self.assertIn("SIMULATED", result["message"])
         self.assertEqual(len(client.calls), 3)
+
+    def test_itinerary_prompt_clarifies_transport_estimate_scope(self) -> None:
+        prompt = itinerary_prompt(
+            {"traveller_count": 3},
+            {
+                "transport": {
+                    "estimated_cost": 450.0,
+                    "provider": "sample_transport",
+                    "simulated": True,
+                }
+            },
+        )
+        prompt = " ".join(prompt.split())
+
+        self.assertIn("total for the entire traveller group", prompt)
+        self.assertIn("not a per-person price", prompt)
+        self.assertIn("outbound journey only", prompt)
+        self.assertIn("Do not invent a return transport fare", prompt)
+        self.assertIn("clearly state that its fare is not included", prompt)
+
+    def test_non_simulated_weather_is_not_labelled_simulated(self) -> None:
+        result, _ = self.invoke(
+            normal_results(),
+            providers=NonSimulatedWeatherMockProviders(),
+        )
+
+        self.assertEqual(result["status"], "complete")
+        self.assertIn("Weather data is non-simulated", result["message"])
+        self.assertNotIn("Weather data is simulated", result["message"])
+        self.assertIn("Transport data is simulated", result["message"])
+        self.assertIn("cost estimate uses illustrative simulated prices", result["message"])
+
+    def test_missing_simulated_flag_is_reported_as_unavailable(self) -> None:
+        result, _ = self.invoke(
+            normal_results(),
+            providers=MissingWeatherSimulationStatusProviders(),
+        )
+
+        self.assertEqual(result["status"], "complete")
+        self.assertIn("Weather data is simulation status unavailable", result["message"])
+        self.assertIn("Transport data is simulated", result["message"])
 
     def test_weekday_schedule_claim_is_labelled_and_warned(self) -> None:
         results = normal_results()

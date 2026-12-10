@@ -80,12 +80,19 @@ in YYYY-MM-DD format and a non-empty "activities" array of strings. Include one
 entry for every trip date, in chronological order.
 Use the supplied travel data only where applicable. Do not claim that transport,
 accommodation, or weather is real-time, available, reserved, or booked.
-Do not invent prices, opening days, hours, event dates, schedules, or provider facts.
+The transport estimated_cost, when supplied, is the total for the entire traveller
+group, not a per-person price, and covers the outbound journey only. Do not invent
+a return transport fare or claim that return transport is included. If you suggest
+a return journey, clearly state that its fare is not included in the estimate.
+Use only prices and provider information supplied in travel_data. Do not invent
+prices, opening days, hours, event dates, schedules, or provider facts.
 No activity schedule has been verified. Avoid weekday-specific claims; if an activity
 depends on opening days or a schedule, label it as unverified and tell the user to
 confirm locally before visiting.
-Provider results and their prices are simulated and illustrative, not actual quotes
-or bookable prices. Activities are AI-generated suggestions, not verified bookings.
+Respect each provider result's simulated field: describe a result as simulated only
+when its field is true, and do not describe a result with simulated false as simulated.
+Prices are illustrative estimates, not actual quotes or bookable prices. Activities
+are AI-generated suggestions, not verified bookings.
 Do not include Markdown or any text outside the JSON object.
 
 Trip:
