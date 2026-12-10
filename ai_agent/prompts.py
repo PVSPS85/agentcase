@@ -1,0 +1,103 @@
+"""Prompts for the Groq-backed travel workflow nodes."""
+
+import json
+
+from .schemas import ProviderResult, TripDetails
+
+TRIP_FIELDS = (
+    "departure_city",
+    "destination",
+    "start_date",
+    "end_date",
+    "traveller_count",
+    "budget_amount",
+    "budget_currency",
+    "interests",
+)
+
+
+def understanding_prompt(user_request: str, has_active_trip: bool) -> str:
+    """Build a prompt that classifies a request without changing trip details."""
+    return f"""
+Classify this user request for a travel-planning assistant.
+Return exactly one JSON object with an "intent" property whose value is:
+"plan" for a new trip, "replan" for changing the supplied active trip, or
+"not_travel" when the request is not about planning or changing a trip.
+An active trip is {'available' if has_active_trip else 'not available'}.
+Do not treat a replan as a new trip unless the user clearly asks to start another trip.
+Do not include Markdown or any text outside the JSON object.
+
+User request:
+{user_request}
+""".strip()
+
+
+def extraction_prompt(
+    user_request: str,
+    intent: str,
+    active_trip_context: TripDetails | None,
+) -> str:
+    """Ask the model for typed trip fields; null means unspecified."""
+    active_context = json.dumps(active_trip_context or {}, ensure_ascii=True)
+    return f"""
+Extract trip details from the request and return exactly one JSON object with these
+properties: departure_city, destination, start_date, end_date, traveller_count,
+budget_amount, budget_currency, interests, requested_changes.
+
+Use ISO dates (YYYY-MM-DD), an integer traveller_count, a numeric budget_amount,
+an uppercase ISO 4217 budget_currency, a list of interest strings, and a list of
+requested_changes containing only trip field names the user explicitly asked to change.
+Use null for every field the user did not specify. For interests, use null when
+unchanged or unspecified, and [] only when the user explicitly removes all interests.
+Do not infer missing dates, budget, currency, traveller count, or locations.
+For replanning, extract only changes requested by the user; use null for unchanged
+fields. Include a field in requested_changes even when the requested change has no
+safe target value, so the workflow can ask the user to clarify rather than silently
+leave it unchanged. Never invent a budget amount for "make it cheaper" or "reduce
+the budget" without a target amount. For "add another traveller", calculate the
+resulting absolute traveller_count from the active context; do not set it to 1.
+Do not copy active context into the extracted fields. Include an empty
+requested_changes list when no fields are being changed.
+Do not include Markdown or any text outside the JSON object.
+
+Intent: {intent}
+Active trip context:
+{active_context}
+
+User request:
+{user_request}
+""".strip()
+
+
+def itinerary_prompt(
+    trip_details: TripDetails, travel_data: dict[str, ProviderResult]
+) -> str:
+    """Ask Groq for day-wise suggestions using only the supplied trip context."""
+    return f"""
+Create an itinerary suggestion for the validated trip below.
+Return exactly one JSON object with a "days" array. Each item must have a "date"
+in YYYY-MM-DD format and a non-empty "activities" array of strings. Include one
+entry for every trip date, in chronological order.
+Use the supplied travel data only where applicable. Do not claim that transport,
+accommodation, or weather is real-time, available, reserved, or booked.
+The transport estimated_cost, when supplied, is the total for the entire traveller
+group, not a per-person price, and covers the outbound journey only. Do not invent
+a return transport fare or claim that return transport is included. If you suggest
+a return journey, clearly state that its fare is not included in the estimate.
+Use only prices and provider information supplied in travel_data. Do not invent
+prices, opening days, hours, event dates, schedules, or provider facts.
+No activity schedule has been verified. Avoid weekday-specific claims; if an activity
+depends on opening days or a schedule, label it as unverified and tell the user to
+confirm locally before visiting.
+Respect each provider result's simulated field: describe a result as simulated only
+when its field is true, and do not describe a result with simulated false as simulated.
+Prices are illustrative estimates, not actual quotes or bookable prices. Activities
+are AI-generated suggestions, not verified bookings.
+Do not include Markdown or any text outside the JSON object.
+
+Trip:
+{json.dumps(trip_details, ensure_ascii=True)}
+
+Travel data:
+{json.dumps(travel_data, ensure_ascii=True)}
+""".strip()
