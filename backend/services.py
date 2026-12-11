@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from backend.database import get_connection, init_db
-from backend.exceptions import ValidationError
+from backend.exceptions import TripNotFoundError, ValidationError
 from backend.models import (
     ItineraryDayInput,
     TripCreateInput,
@@ -18,6 +18,8 @@ from backend.repository import (
     _create_trip_in_tx,
     _save_agent_state_in_tx,
     _save_itinerary_in_tx,
+    _update_trip_metadata_in_tx,
+    _ensure_trip_exists,
     delete_itinerary_day,
     delete_itinerary_item,
     delete_trip,
@@ -91,8 +93,45 @@ def update_saved_trip(
     num_travellers: Any = UNSET,
     interests: Any = UNSET,
     db_path: Path | str | None = None,
-) -> bool:
-    """Update saved trip metadata, preserving UNSET vs None semantics."""
+    days: list[ItineraryDayInput] | None = None,
+    itinerary: list[ItineraryDayInput] | None = None,
+    thread_id: Optional[str] = None,
+    state: dict[str, Any] | None = None,
+    agent_state: dict[str, Any] | None = None,
+) -> bool | TripWorkspace:
+    """Update saved trip metadata, preserving UNSET vs None semantics.
+
+    Supplying itinerary data and agent state switches this operation to the
+    atomic full-trip implementation; existing metadata-only callers remain
+    unchanged and receive a boolean result.
+    """
+    replacement_days = days if days is not None else itinerary
+    replacement_state = state if state is not None else agent_state
+    if replacement_days is not None or replacement_state is not None or thread_id is not None:
+        if replacement_days is None:
+            raise ValidationError("'days' or 'itinerary' is required for a full trip update.")
+        if not thread_id or not thread_id.strip():
+            raise ValidationError("'thread_id' is required for a full trip update.")
+        if replacement_state is None:
+            raise ValidationError("'state' or 'agent_state' is required for a full trip update.")
+        return update_saved_trip_full(
+            trip_id,
+            days=replacement_days,
+            thread_id=thread_id,
+            state=replacement_state,
+            title=title,
+            destination=destination,
+            origin=origin,
+            start_date=start_date,
+            end_date=end_date,
+            num_days=num_days,
+            num_travellers=num_travellers,
+            budget=budget,
+            interests=interests,
+            preferences=preferences,
+            summary=summary,
+            db_path=db_path,
+        )
     return update_trip_metadata(
         trip_id=trip_id,
         title=title,
@@ -199,6 +238,62 @@ def save_trip_progress(
     workspace = get_trip_workspace(trip_id, thread_id=thread_id, db_path=db_path)
     assert workspace is not None
     return workspace
+
+
+def update_saved_trip_full(
+    trip_id: int,
+    days: list[ItineraryDayInput],
+    thread_id: str,
+    state: dict[str, Any],
+    title: Any = UNSET,
+    destination: Any = UNSET,
+    origin: Any = UNSET,
+    start_date: Any = UNSET,
+    end_date: Any = UNSET,
+    num_days: Any = UNSET,
+    num_travellers: Any = UNSET,
+    budget: Any = UNSET,
+    interests: Any = UNSET,
+    preferences: Any = UNSET,
+    summary: Any = UNSET,
+    db_path: Path | str | None = None,
+) -> TripWorkspace:
+    """Atomically update metadata, itinerary, summary, and agent state of a trip.
+
+    The trip ID and its existing title are caller-controlled inputs and are never
+    replaced by creating a second trip. UNSET fields leave their stored values
+    unchanged.
+    """
+    with get_connection(db_path) as conn:
+        _ensure_trip_exists(conn, trip_id)
+        updated = _update_trip_metadata_in_tx(
+            conn,
+            trip_id,
+            title=title,
+            destination=destination,
+            origin=origin,
+            start_date=start_date,
+            end_date=end_date,
+            num_days=num_days,
+            budget=budget,
+            preferences=preferences,
+            summary=summary,
+            num_travellers=num_travellers,
+            interests=interests,
+        )
+        if not updated:
+            raise TripNotFoundError(f"Trip with id {trip_id} does not exist.")
+        _save_itinerary_in_tx(conn, trip_id, days)
+        _save_agent_state_in_tx(conn, trip_id, thread_id, state)
+
+    workspace = get_trip_workspace(trip_id, thread_id=thread_id, db_path=db_path)
+    if workspace is None:
+        raise TripNotFoundError(f"Trip with id {trip_id} does not exist.")
+    return workspace
+
+
+update_saved_trip_complete = update_saved_trip_full
+update_saved_trip_atomically = update_saved_trip_full
 
 
 def load_trip_progress(

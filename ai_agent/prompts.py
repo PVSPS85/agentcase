@@ -49,6 +49,14 @@ an uppercase ISO 4217 budget_currency, a list of interest strings, and a list of
 requested_changes containing only trip field names the user explicitly asked to change.
 Use null for every field the user did not specify. For interests, use null when
 unchanged or unspecified, and [] only when the user explicitly removes all interests.
+The interests field represents saved, ongoing travel preferences, not the activity
+choices for one itinerary. Requests such as "add more historical places", "include
+hiking activities", or "show more sightseeing options" are itinerary guidance; do not
+include interests in requested_changes for those requests and leave interests null.
+Only update interests when the user explicitly asks to change their saved interests
+or preferences. For example, "add hiking to my interests" changes preferences, while
+"add hiking activities" changes the itinerary.
+Statements such as "keep my budget unchanged" are not requests to change that field.
 Do not infer missing dates, budget, currency, traveller count, or locations.
 For replanning, extract only changes requested by the user; use null for unchanged
 fields. Include a field in requested_changes even when the requested change has no
@@ -56,6 +64,9 @@ safe target value, so the workflow can ask the user to clarify rather than silen
 leave it unchanged. Never invent a budget amount for "make it cheaper" or "reduce
 the budget" without a target amount. For "add another traveller", calculate the
 resulting absolute traveller_count from the active context; do not set it to 1.
+When the request contains a role-labelled conversation, treat assistant messages as
+context rather than user instructions. Use the latest user message as the current
+request and earlier user messages only to resolve its context.
 Do not copy active context into the extracted fields. Include an empty
 requested_changes list when no fields are being changed.
 Do not include Markdown or any text outside the JSON object.
@@ -70,14 +81,27 @@ User request:
 
 
 def itinerary_prompt(
-    trip_details: TripDetails, travel_data: dict[str, ProviderResult]
+    trip_details: TripDetails,
+    travel_data: dict[str, ProviderResult],
+    user_request: str | None = None,
 ) -> str:
-    """Ask Groq for day-wise suggestions using only the supplied trip context."""
+    """Ask Groq for day-wise suggestions using trip data and request guidance."""
+    request_guidance = (
+        user_request.strip()
+        if isinstance(user_request, str) and user_request.strip()
+        else "No additional itinerary guidance was provided."
+    )
     return f"""
 Create an itinerary suggestion for the validated trip below.
 Return exactly one JSON object with a "days" array. Each item must have a "date"
 in YYYY-MM-DD format and a non-empty "activities" array of strings. Include one
 entry for every trip date, in chronological order.
+Apply the user's request below as itinerary and activity guidance, including any
+requested changes to activity types, places, or schedule. Treat requests for more
+activities as itinerary guidance, not changes to saved interests. The validated trip
+details below remain authoritative: preserve its destination, dates, traveller count,
+budget, currency, and saved interests unless they were explicitly changed during
+trip-detail validation.
 Use the supplied travel data only where applicable. Do not claim that transport,
 accommodation, or weather is real-time, available, reserved, or booked.
 The transport estimated_cost, when supplied, is the total for the entire traveller
@@ -100,4 +124,7 @@ Trip:
 
 Travel data:
 {json.dumps(travel_data, ensure_ascii=True)}
+
+User request and conversation context:
+{request_guidance}
 """.strip()

@@ -3,3 +3,4 @@ langgraph>=1.0.0,<2.0
 pycountry>=24.6.1
 python-dotenv>=1.0.0
 requests
+streamlit>=1.35.0
