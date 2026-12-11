@@ -420,7 +420,11 @@ def generate_itinerary_node(
 ) -> dict[str, Any]:
     try:
         response = groq_client.generate_response(
-            itinerary_prompt(state["trip_details"], state.get("travel_data", {}))
+            itinerary_prompt(
+                state["trip_details"],
+                state.get("travel_data", {}),
+                state.get("user_request"),
+            )
         )
         parsed = _parse_object(response, "Itinerary")
         itinerary = _validated_itinerary(parsed, state["trip_details"])

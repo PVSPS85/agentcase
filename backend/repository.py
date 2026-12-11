@@ -376,7 +376,8 @@ def get_trip(
     )
 
 
-def update_trip_metadata(
+def _update_trip_metadata_in_tx(
+    conn: sqlite3.Connection,
     trip_id: int,
     title: Any = UNSET,
     destination: Any = UNSET,
@@ -389,9 +390,8 @@ def update_trip_metadata(
     summary: Any = UNSET,
     num_travellers: Any = UNSET,
     interests: Any = UNSET,
-    db_path: Path | str | None = None,
 ) -> bool:
-    """Update selected trip metadata fields, distinguishing omitted vs None values."""
+    """Update selected trip metadata within an existing SQLite transaction."""
     assignments: list[str] = []
     params: list[Any] = []
 
@@ -442,31 +442,64 @@ def update_trip_metadata(
         assignments.append("summary = ?")
         params.append(summary)
 
+    existing = conn.execute(
+        "SELECT start_date, end_date FROM trips WHERE id = ?;", (trip_id,)
+    ).fetchone()
+    if existing is None:
+        return False
+
+    effective_start = (
+        existing["start_date"] if validated_start is UNSET else validated_start
+    )
+    effective_end = (
+        existing["end_date"] if validated_end is UNSET else validated_end
+    )
+    _validate_date_range(effective_start, effective_end)
+
+    if not assignments:
+        return True
+
+    assignments.append("updated_at = ?")
+    params.append(_utc_now_iso())
+    params.append(trip_id)
+
+    sql = f"UPDATE trips SET {', '.join(assignments)} WHERE id = ?;"
+    cursor = conn.execute(sql, params)
+    return cursor.rowcount > 0
+
+
+def update_trip_metadata(
+    trip_id: int,
+    title: Any = UNSET,
+    destination: Any = UNSET,
+    origin: Any = UNSET,
+    start_date: Any = UNSET,
+    end_date: Any = UNSET,
+    num_days: Any = UNSET,
+    budget: Any = UNSET,
+    preferences: Any = UNSET,
+    summary: Any = UNSET,
+    num_travellers: Any = UNSET,
+    interests: Any = UNSET,
+    db_path: Path | str | None = None,
+) -> bool:
+    """Update selected trip metadata, distinguishing omitted vs None values."""
     with get_connection(db_path) as conn:
-        existing = conn.execute(
-            "SELECT start_date, end_date FROM trips WHERE id = ?;", (trip_id,)
-        ).fetchone()
-        if existing is None:
-            return False
-
-        effective_start = (
-            existing["start_date"] if validated_start is UNSET else validated_start
+        return _update_trip_metadata_in_tx(
+            conn,
+            trip_id,
+            title=title,
+            destination=destination,
+            origin=origin,
+            start_date=start_date,
+            end_date=end_date,
+            num_days=num_days,
+            budget=budget,
+            preferences=preferences,
+            summary=summary,
+            num_travellers=num_travellers,
+            interests=interests,
         )
-        effective_end = (
-            existing["end_date"] if validated_end is UNSET else validated_end
-        )
-        _validate_date_range(effective_start, effective_end)
-
-        if not assignments:
-            return True
-
-        assignments.append("updated_at = ?")
-        params.append(_utc_now_iso())
-        params.append(trip_id)
-
-        sql = f"UPDATE trips SET {', '.join(assignments)} WHERE id = ?;"
-        cursor = conn.execute(sql, params)
-        return cursor.rowcount > 0
 
 
 def delete_trip(trip_id: int, db_path: Path | str | None = None) -> bool:

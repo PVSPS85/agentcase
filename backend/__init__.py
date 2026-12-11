@@ -59,6 +59,9 @@ from backend.services import (
     update_activity,
     update_day,
     update_saved_trip,
+    update_saved_trip_atomically,
+    update_saved_trip_complete,
+    update_saved_trip_full,
 )
 
 __all__ = [
@@ -113,5 +116,8 @@ __all__ = [
     "update_itinerary_day",
     "update_itinerary_item",
     "update_saved_trip",
+    "update_saved_trip_atomically",
+    "update_saved_trip_complete",
+    "update_saved_trip_full",
     "update_trip_metadata",
 ]

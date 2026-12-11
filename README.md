@@ -1,13 +1,10 @@
 ﻿# AI Travel Planner Agent
 
-This repository contains the Python backend for an AI-assisted travel-planning
-workflow. It uses Groq for request understanding, trip-detail extraction, and
+This repository contains a Streamlit application and Python backend for AI-assisted
+travel planning. Groq handles request understanding, trip-detail extraction, and
 itinerary suggestions. LangGraph coordinates the workflow; the default provider
-adapts the `travel_tools` package's clearly labelled travel estimates.
-
-There is currently no Streamlit interface, web server, database integration, or
-standalone application command. The workflow is used through the Python API shown
-below.
+adapts the `travel_tools` package's clearly labelled travel estimates. Saved trips
+and confirmed replans are persisted in SQLite.
 
 ## Technology stack
 
@@ -16,6 +13,8 @@ below.
 - LangGraph for typed state and workflow routing.
 - `python-dotenv` for optional local `.env` configuration.
 - `pycountry` for ISO 4217 currency-code validation.
+- Streamlit for the four-screen user interface.
+- SQLite for persistent trip, itinerary, and agent-state storage.
 - Python's `unittest` framework for automated tests.
 
 ## Project layout
@@ -34,9 +33,21 @@ ai_agent/
         __init__.py
         mock_providers.py
         travel_tools_provider.py
+backend/
+travel_tools/
+ui/
+    home.py
+    plan_trip.py
+    itinerary.py
+    chat.py
+    services.py
+    state.py
+app.py
 tests/
     test_groq_client.py
     test_workflow.py
+    test_backend.py
+    test_frontend.py
 .env.example
 .gitignore
 requirements.txt
@@ -81,6 +92,18 @@ activating it:
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
+
+## Running the Streamlit app
+
+Start the application from the repository root:
+
+```powershell
+streamlit run app.py
+```
+
+The app uses the SQLite backend for saved trips. Planning and replanning require
+a valid Groq API key. Replanning previews changes first and only persists them
+after confirmation.
 
 ## Running the workflow
 
@@ -204,8 +227,9 @@ independently verified. Weekday references are labelled as unverified, and users
 should confirm schedules and facts with reliable local sources.
 
 The workflow does not connect to live transport or hotel services. Weather may
-make a forecast request when configured. It does not make bookings or payments
-and does not provide permanent storage or a frontend. The planning tasks are
+make a forecast request when configured. It does not make bookings or payments.
+The Streamlit app displays available estimates and clearly labels simulated data;
+the SQLite backend persists trips and confirmed replans. The planning tasks are
 currently static, and providers are invoked in a predetermined sequence.
 
 ## Automated tests
@@ -213,7 +237,7 @@ currently static, and providers are invoked in a predetermined sequence.
 The automated tests use mocks and do not require a Groq API key:
 
 ```powershell
-python -m unittest discover -s tests -v
+python -m pytest tests -v
 ```
 
 The live Groq connectivity test is skipped by default. To opt in, configure your
@@ -329,10 +353,11 @@ deleted = delete_saved_trip(trip_id)
 
 See [docs/backend_integration_contract.md](docs/backend_integration_contract.md) for all public models, repository/service signatures, exceptions, migrations, and backend-to-agent / backend-to-frontend contracts.
 
-## Running Backend Tests & Demo
+## Running Tests, App, and Demo
 
 ```bash
-python3 -m unittest discover -s tests -v
-python3 -m compileall -q backend tests scripts
+python -m pytest tests -v
+python -m compileall -q backend ai_agent travel_tools tests scripts
+python -m streamlit run app.py
 python3 -m scripts.demo_backend
 ```

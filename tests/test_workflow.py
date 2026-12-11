@@ -523,6 +523,72 @@ class TravelPlannerWorkflowTests(unittest.TestCase):
         self.assertEqual(active_context["interests"], ["museums"])
         self.assertIn(json.dumps(active_context), client.calls[1])
 
+    def test_activity_replan_preserves_interests_and_passes_guidance_to_itinerary(
+        self,
+    ) -> None:
+        active_context = {
+            "departure_city": "Bengaluru",
+            "destination": "Mysuru",
+            "start_date": "2027-01-02",
+            "end_date": "2027-01-04",
+            "traveller_count": 2,
+            "budget_amount": 25000.0,
+            "budget_currency": "INR",
+            "interests": ["historical places", "hiking", "local food"],
+        }
+        user_request = "Add more historical places and hiking activities."
+        activity_itinerary = json.dumps(
+            {
+                "days": [
+                    {
+                        "date": "2027-01-02",
+                        "activities": ["Visit a historical palace", "Hike a local trail"],
+                    },
+                    {
+                        "date": "2027-01-03",
+                        "activities": ["Explore a heritage site"],
+                    },
+                    {
+                        "date": "2027-01-04",
+                        "activities": ["Take a nature walk"],
+                    },
+                ]
+            }
+        )
+
+        result, client = self.invoke(
+            [
+                json.dumps({"intent": "replan"}),
+                extraction_response(
+                    requested_changes=[],
+                    departure_city=None,
+                    destination=None,
+                    start_date=None,
+                    end_date=None,
+                    traveller_count=None,
+                    budget_amount=None,
+                    budget_currency=None,
+                    interests=None,
+                ),
+                activity_itinerary,
+            ],
+            active_trip_context=active_context,
+            user_request=user_request,
+        )
+
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(result["missing_fields"], [])
+        self.assertEqual(result["updated_trip_context"], active_context)
+        self.assertEqual(result["cost_estimate"]["budget_amount"], 25000.0)
+        self.assertEqual(
+            result["itinerary"][0]["activities"],
+            ["Visit a historical palace", "Hike a local trail"],
+        )
+        self.assertIn("itinerary guidance", client.calls[1].lower())
+        self.assertIn("saved, ongoing travel preferences", client.calls[1].lower())
+        self.assertIn("add more historical places", client.calls[1].lower())
+        self.assertIn(user_request, client.calls[2])
+
     def test_explicit_destination_change_preserves_other_trip_details(self) -> None:
         active_context = {
             "departure_city": "Seattle",
